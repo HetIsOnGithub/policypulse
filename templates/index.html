@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PolicyPulse — Policy &amp; PDF Change Watcher</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark">PP</span>
+        <span class="brand-text">
+          <strong>PolicyPulse</strong>
+          <small>Automated Policy &amp; PDF Change Watcher</small>
+        </span>
+      </a>
+      <div class="topbar-actions">
+        <span class="pill {{ 'pill-ok' if telegram_ready else 'pill-muted' }}">
+          Telegram: {{ 'Ready' if telegram_ready else 'Off' }}
+        </span>
+        <span class="pill {{ 'pill-ok' if ai_ready else 'pill-muted' }}">
+          AI Summary: {{ 'On' if ai_ready else 'Fallback' }}
+        </span>
+        <form action="/check-all" method="post">
+          <button type="submit" class="btn btn-primary">Check All Now</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="container page">
+    {% if notice %}
+    <div class="notice notice-{{ level }}">
+      <span>{{ notice }}</span>
+      <a href="/" class="notice-close">Dismiss</a>
+    </div>
+    {% endif %}
+
+    <section class="stats-grid">
+      <article class="stat-card">
+        <span class="stat-label">Watched Targets</span>
+        <strong class="stat-value">{{ stats.total_urls }}</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Archived Snapshots</span>
+        <strong class="stat-value">{{ stats.total_snapshots }}</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Detected Changes</span>
+        <strong class="stat-value">{{ stats.total_changes }}</strong>
+      </article>
+      <article class="stat-card">
+        <span class="stat-label">Fetch Errors</span>
+        <strong class="stat-value {{ 'text-danger' if stats.error_count else '' }}">{{ stats.error_count }}</strong>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Add Watched URL</h2>
+          <p>Monitor tax rules, government circulars, PDFs, or Terms of Service pages.</p>
+        </div>
+      </div>
+      <form action="/urls" method="post" class="add-form">
+        <label class="field">
+          <span>Label</span>
+          <input type="text" name="name" placeholder="GST Circular Updates" required>
+        </label>
+        <label class="field field-wide">
+          <span>Target URL</span>
+          <input type="url" name="url" placeholder="https://example.com/policy.pdf" required>
+        </label>
+        <label class="field">
+          <span>Type</span>
+          <select name="content_type">
+            <option value="auto">Auto</option>
+            <option value="html">HTML</option>
+            <option value="pdf">PDF</option>
+          </select>
+        </label>
+        <label class="field field-narrow">
+          <span>Interval (m)</span>
+          <input type="number" name="interval_minutes" value="60" min="5" max="10080">
+        </label>
+        <button type="submit" class="btn btn-dark">Add Target</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Watchlist</h2>
+          <p>Every check normalizes text before computing the SHA-256 hash.</p>
+        </div>
+      </div>
+      {% if watched_urls %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Target</th>
+              <th>Type</th>
+              <th>Status</th>
+              <th>Snapshots</th>
+              <th>Last Checked</th>
+              <th>SHA-256</th>
+              <th class="align-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in watched_urls %}
+            <tr>
+              <td>
+                <div class="target-name">{{ item.name }}</div>
+                <a class="target-url" href="{{ item.url }}" target="_blank" rel="noopener noreferrer">{{ item.url }}</a>
+                {% if item.last_error %}
+                <div class="target-error">{{ item.last_error }}</div>
+                {% endif %}
+              </td>
+              <td><span class="type-tag">{{ item.content_type|upper }}</span></td>
+              <td><span class="status status-{{ item.last_status }}">{{ item.last_status }}</span></td>
+              <td>{{ item.snapshot_count }}</td>
+              <td class="mono">{{ item.last_checked_at or 'Never' }}</td>
+              <td class="mono">{{ item.latest_hash[:12] if item.latest_hash else '—' }}</td>
+              <td class="align-right">
+                <div class="row-actions">
+                  <form action="/urls/{{ item.id }}/check" method="post">
+                    <button type="submit" class="btn btn-small btn-primary">Check Now</button>
+                  </form>
+                  <a href="/urls/{{ item.id }}/history" class="btn btn-small btn-outline">History</a>
+                  <form action="/urls/{{ item.id }}/delete" method="post">
+                    <button type="submit" class="btn btn-small btn-danger">Delete</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty-state">
+        <p>No URLs added yet. Add a policy webpage or PDF link above to capture its baseline snapshot.</p>
+      </div>
+      {% endif %}
+    </section>
+
+    {% if selected_watch %}
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Snapshot History — {{ selected_watch.name }}</h2>
+          <p>{{ selected_watch.url }}</p>
+        </div>
+        <a href="/" class="btn btn-small btn-outline">Close</a>
+      </div>
+      {% if watch_snapshots %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Snapshot</th>
+              <th>Fetched At</th>
+              <th>SHA-256 Hash</th>
+              <th>Text Size</th>
+              <th>Archive Path</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for snap in watch_snapshots %}
+            <tr>
+              <td>#{{ snap.id }}</td>
+              <td class="mono">{{ snap.fetched_at }}</td>
+              <td class="mono">{{ snap.content_hash[:16] }}...</td>
+              <td>{{ snap.text_length }} chars</td>
+              <td class="mono">{{ snap.archive_path }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty-state">
+        <p>No snapshots stored yet. Click "Check Now" to fetch the first version.</p>
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% if selected_change %}
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Side-by-Side Diff — {{ selected_change.watch_name }}</h2>
+          <p>
+            Detected {{ selected_change.detected_at }}
+            &middot; <span class="diff-stat-add">+{{ selected_change.added_lines }} added</span>
+            &middot; <span class="diff-stat-del">-{{ selected_change.removed_lines }} removed</span>
+          </p>
+        </div>
+        <a href="/" class="btn btn-small btn-outline">Close</a>
+      </div>
+
+      {% if selected_change.summary %}
+      <div class="ai-box">
+        <strong>AI Summary</strong>
+        <pre>{{ selected_change.summary }}</pre>
+      </div>
+      {% endif %}
+
+      <div class="diff-table-wrap">
+        <table class="diff-table">
+          <thead>
+            <tr>
+              <th colspan="2">Previous Version</th>
+              <th colspan="2">Current Version</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in diff_rows %}
+            <tr class="diff-row-{{ row.kind }}">
+              <td class="line-no">{{ row.left_no }}</td>
+              <td class="line-text left-cell">{{ row.left_text }}</td>
+              <td class="line-no">{{ row.right_no }}</td>
+              <td class="line-text right-cell">{{ row.right_text }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Recent Change Alerts</h2>
+          <p>Click any event to inspect the side-by-side HTML diff.</p>
+        </div>
+      </div>
+      {% if recent_changes %}
+      <div class="change-list">
+        {% for change in recent_changes %}
+        <article class="change-item">
+          <div>
+            <div class="change-title">{{ change.watch_name }}</div>
+            <div class="change-meta">
+              <span class="mono">{{ change.detected_at }}</span>
+              <span class="diff-stat-add">+{{ change.added_lines }}</span>
+              <span class="diff-stat-del">-{{ change.removed_lines }}</span>
+              <span class="pill {{ 'pill-ok' if change.notified else 'pill-muted' }}">
+                {{ 'Telegram sent' if change.notified else 'Alert skipped' }}
+              </span>
+            </div>
+          </div>
+          <a href="/changes/{{ change.id }}" class="btn btn-small btn-outline">View Diff</a>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty-state">
+        <p>No changes detected yet. PolicyPulse will record every diff here automatically.</p>
+      </div>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>
